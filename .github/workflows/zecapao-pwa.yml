@@ -1,0 +1,123 @@
+name: Zecapao PWA Cliente (homologacao)
+
+# Build web instalavel (PWA) do app Cliente, priorizando iPhone/Safari.
+# NAO publica em producao: gera apenas o artefato de homologacao.
+# O deploy (dominio/hospedagem) depende de aprovacao da equipe, porque o
+# GitHub Pages deste repositorio ja serve os paineis admin/parceiro na raiz
+# (admin-pages.yml) e um deploy aqui sobrescreveria os paineis.
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/pwa-cliente]
+    paths:
+      - 'zecapao_beta/**'
+      - '.github/workflows/zecapao-pwa.yml'
+
+jobs:
+  build-pwa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.9'
+          channel: stable
+          cache: true
+
+      # Mesma montagem do build Android publicado (zecapao-play-release.yml):
+      # projeto limpo + lib/ + assets + patches aprovados, para a PWA ter
+      # exatamente as mesmas funcionalidades e identidade do app da Play.
+      - name: Create clean Web project
+        run: |
+          rm -rf /tmp/zecapao_web
+          flutter create /tmp/zecapao_web --platforms=web --org com.zecapao --project-name zecapao_delivery
+          cp zecapao_beta/pubspec.yaml /tmp/zecapao_web/pubspec.yaml
+          rm -rf /tmp/zecapao_web/lib
+          cp -R zecapao_beta/lib /tmp/zecapao_web/lib
+          mkdir -p /tmp/zecapao_web/Ativos/Marca
+          cp -R zecapao_beta/Ativos/Marca/. /tmp/zecapao_web/Ativos/Marca/
+          cp zecapao_beta/Ativos/Marca/zecapao_app_icon.png.png /tmp/zecapao_web/Ativos/Marca/zecapao_app_icon.png
+          rm -rf /tmp/zecapao_web/test
+          git fetch --depth=1 origin 02ebafe4570fb1334a15626671cd515cb60cd317
+          git show 02ebafe4570fb1334a15626671cd515cb60cd317:zecapao_beta/lib/catalog/showcase_home.dart > /tmp/zecapao_web/lib/catalog/showcase_home.dart
+          # Scaffold PWA versionado (manifest, metas iOS, banner de instalacao)
+          cp zecapao_beta/web/index.html /tmp/zecapao_web/web/index.html
+          cp zecapao_beta/web/manifest.json /tmp/zecapao_web/web/manifest.json
+
+      - name: Apply approved 0.3.4 circuit
+        working-directory: /tmp/zecapao_web
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('lib/catalog/showcase_home.dart')
+          s=p.read_text()
+          if "import 'category_hub.dart';" not in s:
+              s=s.replace("import 'branded_store.dart';", "import 'branded_store.dart';\nimport 'category_hub.dart';", 1)
+          if 'Future<void> openCategory(String category)' not in s:
+              marker='  @override\n  Widget build(BuildContext context) {'
+              method="""  Future<void> openCategory(String category) async {\n    await Navigator.push(context, MaterialPageRoute(builder: (_) => CategoryHubPage(category: category, customerName: widget.customerName, phone: widget.phone, repo: repo)));\n  }\n\n"""
+              s=s.replace(marker,method+marker,1)
+          p.write_text(s)
+          PY
+          python3 "$GITHUB_WORKSPACE/zecapao_beta/tool/dynamic_media_patch.py"
+          python3 "$GITHUB_WORKSPACE/zecapao_beta/tool/premium_home_patch.py"
+          python3 "$GITHUB_WORKSPACE/zecapao_beta/tool/entry_dynamic_patch.py"
+          python3 "$GITHUB_WORKSPACE/zecapao_beta/tool/app_user_tracking_patch.py"
+          python3 "$GITHUB_WORKSPACE/zecapao_beta/tool/final_app_patch.py"
+          python3 "$GITHUB_WORKSPACE/zecapao_beta/tool/checkout_location_patch.py"
+          python3 "$GITHUB_WORKSPACE/zecapao_beta/tool/ecosystem_home_patch.py"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('lib/catalog/showcase_home.dart')
+          s=p.read_text().replace('          _occasionRail(),\n','')
+          start=s.find('  Widget _occasionRail()')
+          end=s.find('  Widget _valecoin()',start)
+          if start!=-1 and end!=-1:s=s[:start]+s[end:]
+          p.write_text(s)
+          PY
+
+      # Icones gerados do icone oficial ja existente no repo (sem binario novo
+      # versionado): 192/512 + maskable com fundo bege da marca + favicon.
+      - name: Generate PWA icons from official app icon
+        working-directory: /tmp/zecapao_web
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - <<'PY'
+          from PIL import Image
+          from pathlib import Path
+          src = Image.open('Ativos/Marca/zecapao_app_icon.png').convert('RGBA')
+          icons = Path('web/icons'); icons.mkdir(parents=True, exist_ok=True)
+          bege = (244, 232, 211, 255)  # #F4E8D3, fundo adaptativo da marca
+          for size in (192, 512):
+              src.resize((size, size), Image.LANCZOS).save(icons / f'Icon-{size}.png')
+              fundo = Image.new('RGBA', (size, size), bege)
+              inner = int(size * 0.8)
+              fundo.alpha_composite(src.resize((inner, inner), Image.LANCZOS),
+                                    ((size - inner) // 2, (size - inner) // 2))
+              fundo.save(icons / f'Icon-maskable-{size}.png')
+          src.resize((64, 64), Image.LANCZOS).save('web/favicon.png')
+          print('icones gerados:', sorted(p.name for p in icons.iterdir()))
+          PY
+
+      - name: Build PWA (release)
+        working-directory: /tmp/zecapao_web
+        run: |
+          flutter pub get
+          dart format lib/catalog
+          flutter analyze lib/main_catalog.dart lib/catalog --no-fatal-infos --no-fatal-warnings
+          flutter build web --release --target=lib/main_catalog.dart --base-href /
+          echo '=== build/web ==='
+          find build/web -maxdepth 2 -type f | sort
+          test -f build/web/manifest.json
+          test -f build/web/flutter_service_worker.js
+          test -f build/web/icons/Icon-512.png
+
+      - name: Upload PWA homologacao artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zecapao-pwa-cliente-homologacao
+          path: /tmp/zecapao_web/build/web
+          if-no-files-found: error
+          retention-days: 14
