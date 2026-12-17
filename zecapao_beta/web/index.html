@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <!--
+    Zé Capão Delivery — PWA do app Cliente (iPhone/Safari + Android/Chrome).
+    Mesmo código Flutter do Android (lib/main_catalog.dart) e mesmo backend Supabase.
+    Base href é substituído pelo flutter build web (--base-href).
+  -->
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="description" content="Tudo que Vale, entregue até você. Comida, mercado, bebidas e mais no Vale do Capão.">
+
+  <!-- PWA / Android -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#E72E27">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="favicon.png">
+
+  <!-- iOS / Safari: instalação na Tela de Início -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Zé Capão">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <title>Zé Capão Delivery</title>
+
+  <style>
+    html, body {
+      margin: 0; padding: 0; height: 100%;
+      background: #F8F5EF;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overscroll-behavior: none;
+    }
+    #splash {
+      position: fixed; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 18px;
+      background: #F8F5EF; z-index: 1;
+    }
+    #splash img { width: 112px; height: 112px; border-radius: 26px; }
+    #splash .nome { font-size: 22px; font-weight: 800; color: #242330; }
+    #splash .lema { font-size: 14px; color: #77747A; margin-top: -12px; }
+    #splash .spinner {
+      width: 34px; height: 34px; border-radius: 50%;
+      border: 4px solid #FFE7E4; border-top-color: #E72E27;
+      animation: girar 0.9s linear infinite;
+    }
+    @keyframes girar { to { transform: rotate(360deg); } }
+
+    /* Banner de instalação (iOS Safari / Android Chrome) */
+    #instalar {
+      position: fixed; left: 12px; right: 12px;
+      bottom: calc(12px + env(safe-area-inset-bottom));
+      z-index: 9999; display: none;
+      background: #FFFFFF; border-radius: 20px;
+      box-shadow: 0 10px 34px rgba(36,35,48,.22);
+      padding: 16px 44px 16px 16px; color: #242330;
+    }
+    #instalar .titulo { font-weight: 800; font-size: 16px; margin-bottom: 6px; }
+    #instalar .passos { font-size: 14px; line-height: 1.55; color: #4a4854; }
+    #instalar .passos b { color: #E72E27; }
+    #instalar .fechar {
+      position: absolute; top: 8px; right: 10px;
+      border: 0; background: transparent; font-size: 22px;
+      line-height: 1; color: #77747A; cursor: pointer; padding: 6px;
+    }
+    #instalar .botao {
+      margin-top: 12px; border: 0; cursor: pointer;
+      background: #E72E27; color: #fff; font-weight: 800; font-size: 15px;
+      padding: 12px 20px; border-radius: 14px; display: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="splash" aria-hidden="true">
+    <img src="icons/Icon-192.png" alt="">
+    <div class="nome">Zé Capão Delivery</div>
+    <div class="lema">Tudo que Vale, entregue até você</div>
+    <div class="spinner"></div>
+  </div>
+
+  <div id="instalar" role="dialog" aria-label="Instalar o Zé Capão Delivery">
+    <button class="fechar" id="instalar-fechar" aria-label="Fechar">&times;</button>
+    <div class="titulo">Instale o Zé Capão no seu celular 🛵</div>
+    <div class="passos" id="instalar-passos"></div>
+    <button class="botao" id="instalar-botao">Instalar agora</button>
+  </div>
+
+  <script>
+    (function () {
+      var CHAVE = 'zecapao-instalar-dispensado';
+      var banner = document.getElementById('instalar');
+      var passos = document.getElementById('instalar-passos');
+      var botao = document.getElementById('instalar-botao');
+
+      function jaInstalado() {
+        return window.matchMedia('(display-mode: standalone)').matches ||
+               window.navigator.standalone === true;
+      }
+      function dispensado() {
+        try { return localStorage.getItem(CHAVE) === '1'; } catch (e) { return false; }
+      }
+      function mostrar(html) {
+        if (jaInstalado() || dispensado()) return;
+        passos.innerHTML = html;
+        banner.style.display = 'block';
+      }
+      document.getElementById('instalar-fechar').addEventListener('click', function () {
+        banner.style.display = 'none';
+        try { localStorage.setItem(CHAVE, '1'); } catch (e) {}
+      });
+
+      var ua = window.navigator.userAgent || '';
+      var ehIOS = /iphone|ipad|ipod/i.test(ua) ||
+                  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      var ehSafari = /safari/i.test(ua) && !/crios|fxios|edgios/i.test(ua);
+
+      if (ehIOS && ehSafari) {
+        // Safari não tem prompt automático: instrução visual é o caminho.
+        setTimeout(function () {
+          mostrar('Toque em <b>Compartilhar</b> (o quadrado com a seta pra cima, ' +
+                  'embaixo na tela) e depois em <b>“Adicionar à Tela de Início”</b>. ' +
+                  'Pronto: o Zé Capão vira um app no seu iPhone, sem baixar da loja.');
+        }, 2500);
+      }
+
+      // Android/Chrome: prompt nativo quando o navegador oferecer.
+      var promptAdiado = null;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        promptAdiado = e;
+        botao.style.display = 'inline-block';
+        mostrar('Adicione o Zé Capão à tela inicial e peça em um toque, como um app.');
+      });
+      botao.addEventListener('click', function () {
+        if (!promptAdiado) return;
+        promptAdiado.prompt();
+        promptAdiado.userChoice.then(function () {
+          promptAdiado = null;
+          banner.style.display = 'none';
+        });
+      });
+      window.addEventListener('appinstalled', function () {
+        banner.style.display = 'none';
+      });
+    })();
+  </script>
+
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
