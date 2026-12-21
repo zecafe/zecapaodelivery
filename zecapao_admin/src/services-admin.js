@@ -1,8 +1,5 @@
 // Gestão de Serviços (modelo híbrido) — Zé Capão ADMIN
-// Interfaces completas com dados simulados (localStorage) enquanto o contrato
-// de integração (tabelas/RLS) é definido pelo ChatGPT. Nenhuma tabela nova é
-// criada aqui e nenhuma escrita vai ao Supabase: parceiros e categorias
-// existentes são apenas LIDOS para reaproveitamento sem duplicidade.
+// Integração real com Supabase e RLS.
 import { createClient } from '@supabase/supabase-js'
 
 const supabase = createClient('https://yovjbqtazkreruvxoawf.supabase.co', 'sb_publishable_qOQlqYHbhc1005WoMOZS6g__52vXAor')
@@ -15,31 +12,23 @@ const CHANNELS = [['whatsapp', 'WhatsApp'], ['app', 'Pelo aplicativo'], ['both',
 const REQUEST_STATUS = [['new', 'Nova'], ['contacted', 'Em contato'], ['scheduled', 'Agendada'], ['done', 'Concluída'], ['cancelled', 'Cancelada']]
 const DAYS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom']
 
-const seed = {
-  providers: [
-    { id: 'sim-prov-1', store_id: null, name: 'Vidraçaria Exemplo (simulado)', phone: '', whatsapp: '', address: 'Vale do Capão', description: 'Prestador de exemplo para validar a interface.', photo_url: '', is_active: true, is_featured: false, availability: { days: [0, 1, 2, 3, 4], from: '08:00', to: '17:00', note: '' } }
-  ],
-  services: [
-    { id: 'sim-svc-1', provider_id: 'sim-prov-1', name: 'Troca de vidro (simulado)', category: 'Manutenção', subcategory: 'Vidraçaria', description: 'Serviço de exemplo.', photo_url: '', price_type: 'quote', price: null, channel: 'both', is_active: true, is_featured: true }
-  ],
-  categories: [
-    { id: 'sim-cat-1', name: 'Manutenção', subcategories: ['Vidraçaria', 'Elétrica', 'Hidráulica', 'Marcenaria'] },
-    { id: 'sim-cat-2', name: 'Bem-estar', subcategories: ['Massagem', 'Terapias'] },
-    { id: 'sim-cat-3', name: 'Transporte', subcategories: ['Transfer', 'Frete', 'Passeios'] }
-  ],
-  requests: [
-    { id: 'sim-req-1', service_id: 'sim-svc-1', customer_name: 'Cliente Exemplo', customer_phone: '', channel: 'whatsapp', status: 'new', message: 'Solicitação simulada para validar a gestão.', created_at: new Date().toISOString() }
-  ]
+let db = { providers: [], services: [], categories: [], requests: [] }
+const tables = {providers:'service_providers',services:'services',categories:'service_categories',requests:'service_requests'}
+let busy = false
+async function persist(key, id, data) {
+  if (busy) return false
+  busy = true
+  try {
+    const q = supabase.from(tables[key])
+    const result = await (id ? q.update(data).eq('id',id) : q.insert(data)).select().single()
+    if (result.error) throw result.error
+    const i = db[key].findIndex(x => x.id === result.data.id)
+    if (i >= 0) db[key][i] = result.data
+    else db[key].unshift(result.data)
+    return true
+  } catch(e) { alert('Não foi possível salvar: '+e.message); return false }
+  finally { busy = false }
 }
-
-const KEY = 'zecapao-services-admin-sim-v1'
-function loadSim() {
-  try { const raw = localStorage.getItem(KEY); if (raw) return { ...structuredClone(seed), ...JSON.parse(raw) } } catch (_) {}
-  return structuredClone(seed)
-}
-let db = loadSim()
-const saveSim = () => { try { localStorage.setItem(KEY, JSON.stringify(db)) } catch (_) {} }
-
 let realStores = []
 let realCategories = []
 let tab = 'providers'
@@ -47,16 +36,20 @@ let editingProvider = null
 let editingService = null
 
 async function loadReal() {
-  try {
-    const [stores, cats] = await Promise.all([
-      supabase.from('stores').select('id,name,slug,phone,address,logo_url,cover_url,is_active,category_id').order('name'),
-      supabase.from('categories').select('id,name,slug,is_active').order('sort_order')
-    ])
-    realStores = stores.data || []
-    realCategories = cats.data || []
-  } catch (_) { realStores = []; realCategories = [] }
+  const {data:{user},error} = await supabase.auth.getUser()
+  if (error || !user) throw new Error('Entre novamente no ADMIN.')
+  const role = await supabase.from('profiles').select('role').eq('id',user.id).single()
+  if (role.error || role.data?.role !== 'admin') throw new Error('Acesso restrito a administradores.')
+  const [stores,cats,...rows] = await Promise.all([
+    supabase.from('stores').select('id,name,slug,phone,address,logo_url,cover_url,is_active,category_id').order('name'),
+    supabase.from('categories').select('id,name,slug,is_active').order('sort_order'),
+    ...Object.values(tables).map(t=>supabase.from(t).select('*'))
+  ])
+  for (const result of [stores,cats,...rows]) if(result.error) throw result.error
+  realStores=stores.data; realCategories=cats.data
+  Object.keys(tables).forEach((k,i)=>db[k]=rows[i].data)
 }
-
+ 
 const providerName = id => db.providers.find(p => p.id === id)?.name || '—'
 const priceLabel = s => s.price_type === 'quote' ? 'Sob consulta' : `${money(s.price)}${s.price_type === 'hourly' ? '/hora' : ''}`
 const channelLabel = c => CHANNELS.find(([v]) => v === c)?.[1] || c
@@ -71,7 +64,7 @@ function providersView() {
   const p = editingProvider || { availability: { days: [0, 1, 2, 3, 4], from: '08:00', to: '17:00', note: '' } }
   return `<section class="panel">
     <div class="panel-head"><div><h2>Prestadores de serviço</h2>
-    <p class="muted">Reaproveite um parceiro já cadastrado (sem duplicar) ou cadastre um prestador novo. Dados simulados até o contrato de integração.</p></div></div>
+    <p class="muted">Reaproveite um parceiro já cadastrado (sem duplicar) ou cadastre um prestador novo. Dados salvos no Supabase.</p></div></div>
     <article class="editor-card"><h3>${editingProvider ? 'Editar prestador' : 'Novo prestador'}</h3>
       <div class="form-grid">
         <label class="wide">Vincular parceiro existente (opcional)
@@ -150,7 +143,7 @@ function categoriesView() {
   const svcCat = realCategories.find(c => c.slug === 'servicos')
   return `<section class="panel"><div class="panel-head"><div><h2>Categorias de serviços</h2>
     <p class="muted">Categoria “Serviços” no banco: ${svcCat ? `<b>${esc(svcCat.name)}</b> (slug servicos, ${svcCat.is_active === false ? 'inativa' : 'ativa'})` : '<b>não encontrada</b> — depende do ChatGPT garantir a categoria ativa com slug <code>servicos</code>.'}</p></div></div>
-    <article class="editor-card"><h3>Nova categoria (simulada)</h3>
+    <article class="editor-card"><h3>Nova categoria</h3>
       <div class="form-grid"><label>Nome<input id="svCatName"></label>
       <label>Subcategorias (separadas por vírgula)<input id="svCatSubs" placeholder="Ex.: Elétrica, Hidráulica"></label></div>
       <button class="save" id="svAddCategory">Adicionar categoria</button></article>
@@ -163,7 +156,7 @@ function categoriesView() {
 
 function requestsView() {
   return `<section class="panel"><div class="panel-head"><div><h2>Solicitações</h2>
-    <p class="muted">Pedidos de contratação recebidos pelo app ou registrados do WhatsApp (simulados até a integração).</p></div></div>
+    <p class="muted">Pedidos de contratação recebidos pelo app ou registrados do WhatsApp.</p></div></div>
     ${db.requests.map(r => {
       const svc = db.services.find(s => s.id === r.service_id)
       return `<article class="editor-card"><div class="row"><div><b>${esc(r.customer_name)}</b>
@@ -181,7 +174,7 @@ function render() {
   const main = document.querySelector('main')
   if (!main) return
   const views = { providers: providersView, services: servicesView, categories: categoriesView, requests: requestsView }
-  main.innerHTML = `<header><div><p class="eyebrow">ZÉ CAPÃO ADMIN</p><h1>Gestão de Serviços</h1></div><div class="status">● híbrido · simulado</div></header>
+  main.innerHTML = `<header><div><p class="eyebrow">ZÉ CAPÃO ADMIN</p><h1>Gestão de Serviços</h1></div><div class="status">● híbrido · Supabase</div></header>
     <nav class="sv-tabs">${[['providers', 'Prestadores'], ['services', 'Serviços'], ['categories', 'Categorias'], ['requests', `Solicitações (${db.requests.filter(r => r.status === 'new').length})`]].map(([id, l]) => `<button data-sv-tab="${id}" class="${tab === id ? 'active' : ''}">${l}</button>`).join('')}</nav>
     ${(views[tab] || providersView)()}`
   bind()
@@ -199,7 +192,7 @@ function bind() {
   }
 
   const saveProvider = document.querySelector('#svSaveProvider')
-  if (saveProvider) saveProvider.onclick = () => {
+  if (saveProvider) saveProvider.onclick = async () => {
     const name = document.querySelector('#svName').value.trim()
     if (!name) return alert('Informe o nome do prestador')
     const data = {
@@ -219,18 +212,16 @@ function bind() {
         note: document.querySelector('#svAvailNote').value.trim()
       }
     }
-    if (editingProvider) Object.assign(editingProvider, data)
-    else db.providers.unshift({ id: uid(), ...data })
-    editingProvider = null; saveSim(); render()
+    if (await persist('providers', editingProvider?.id, data)) { editingProvider = null; render() }
   }
   const cancelProvider = document.querySelector('#svCancelProvider')
   if (cancelProvider) cancelProvider.onclick = () => { editingProvider = null; render() }
   document.querySelectorAll('[data-sv-edit-provider]').forEach(b => b.onclick = () => { editingProvider = db.providers.find(p => p.id === b.dataset.svEditProvider); render(); window.scrollTo(0, 0) })
-  document.querySelectorAll('[data-sv-toggle-provider]').forEach(el => el.onchange = () => { const p = db.providers.find(x => x.id === el.dataset.svToggleProvider); if (p) { p.is_active = el.checked; saveSim(); render() } })
-  document.querySelectorAll('[data-sv-feature-provider]').forEach(b => b.onclick = () => { const p = db.providers.find(x => x.id === b.dataset.svFeatureProvider); if (p) { p.is_featured = !p.is_featured; saveSim(); render() } })
+  document.querySelectorAll('[data-sv-toggle-provider]').forEach(el => el.onchange = async () => { const p = db.providers.find(x => x.id === el.dataset.svToggleProvider); if (p) { await persist('providers',p.id,{is_active:el.checked}); render() } })
+  document.querySelectorAll('[data-sv-feature-provider]').forEach(b => b.onclick = async () => { const p = db.providers.find(x => x.id === b.dataset.svFeatureProvider); if (p) { await persist('providers',p.id,{is_featured:!p.is_featured}); render() } })
 
   const saveService = document.querySelector('#svSaveService')
-  if (saveService) saveService.onclick = () => {
+  if (saveService) saveService.onclick = async () => {
     const name = document.querySelector('#svcName').value.trim()
     if (!name) return alert('Informe o nome do serviço')
     const priceType = document.querySelector('#svcPriceType').value
@@ -247,36 +238,33 @@ function bind() {
       is_active: document.querySelector('#svcActive').checked,
       is_featured: document.querySelector('#svcFeatured').checked
     }
-    if (editingService) Object.assign(editingService, data)
-    else db.services.unshift({ id: uid(), ...data })
-    editingService = null; saveSim(); render()
+    if (!data.provider_id || !data.category) return alert('Cadastre um prestador e uma categoria primeiro.'); if (data.price_type !== 'quote' && (!document.querySelector('#svcPrice').value || data.price < 0)) return alert('Informe um preço válido.'); if (await persist('services', editingService?.id, data)) { editingService = null; render() }
   }
   const cancelService = document.querySelector('#svCancelService')
   if (cancelService) cancelService.onclick = () => { editingService = null; render() }
   document.querySelectorAll('[data-sv-edit-service]').forEach(b => b.onclick = () => { editingService = db.services.find(s => s.id === b.dataset.svEditService); render(); window.scrollTo(0, 0) })
-  document.querySelectorAll('[data-sv-toggle-service]').forEach(b => b.onclick = () => { const s = db.services.find(x => x.id === b.dataset.svToggleService); if (s) { s.is_active = !s.is_active; saveSim(); render() } })
-  document.querySelectorAll('[data-sv-feature-service]').forEach(b => b.onclick = () => { const s = db.services.find(x => x.id === b.dataset.svFeatureService); if (s) { s.is_featured = !s.is_featured; saveSim(); render() } })
+  document.querySelectorAll('[data-sv-toggle-service]').forEach(b => b.onclick = async () => { const s = db.services.find(x => x.id === b.dataset.svToggleService); if (s) { await persist('services',s.id,{is_active:!s.is_active}); render() } })
+  document.querySelectorAll('[data-sv-feature-service]').forEach(b => b.onclick = async () => { const s = db.services.find(x => x.id === b.dataset.svFeatureService); if (s) { await persist('services',s.id,{is_featured:!s.is_featured}); render() } })
 
   const addCategory = document.querySelector('#svAddCategory')
-  if (addCategory) addCategory.onclick = () => {
+  if (addCategory) addCategory.onclick = async () => {
     const name = document.querySelector('#svCatName').value.trim()
     if (!name) return alert('Informe o nome da categoria')
-    db.categories.push({ id: uid(), name, subcategories: document.querySelector('#svCatSubs').value.split(',').map(x => x.trim()).filter(Boolean) })
-    saveSim(); render()
+    if (await persist('categories', null, {name, subcategories: document.querySelector('#svCatSubs').value.split(',').map(x => x.trim()).filter(Boolean)})) render()
   }
-  document.querySelectorAll('[data-sv-add-sub]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('[data-sv-add-sub]').forEach(b => b.onclick = async () => {
     const input = document.querySelector(`[data-sv-new-sub="${b.dataset.svAddSub}"]`)
     const cat = db.categories.find(c => c.id === b.dataset.svAddSub)
-    if (cat && input.value.trim()) { cat.subcategories.push(input.value.trim()); saveSim(); render() }
+    if (cat && input.value.trim()) { if (await persist('categories',cat.id,{subcategories:[...new Set([...cat.subcategories,input.value.trim()])]})) render() }
   })
 
-  document.querySelectorAll('[data-sv-request-status]').forEach(el => el.onchange = () => {
+  document.querySelectorAll('[data-sv-request-status]').forEach(el => el.onchange = async () => {
     const r = db.requests.find(x => x.id === el.dataset.svRequestStatus)
-    if (r) { r.status = el.value; saveSim(); render() }
+    if (r) { await persist('requests',r.id,{status:el.value}); render() }
   })
-  document.querySelectorAll('[data-sv-request-phone]').forEach(el => el.onchange = () => {
+  document.querySelectorAll('[data-sv-request-phone]').forEach(el => el.onchange = async () => {
     const r = db.requests.find(x => x.id === el.dataset.svRequestPhone)
-    if (r) { r.customer_phone = el.value.trim(); saveSim() }
+    if (r) { await persist('requests',r.id,{customer_phone:el.value.trim()}); render() }
   })
 }
 
@@ -289,8 +277,7 @@ function injectMenu() {
   btn.onclick = async () => {
     nav.querySelectorAll('button').forEach(b => b.classList.remove('active'))
     btn.classList.add('active')
-    await loadReal()
-    render()
+    try { await loadReal(); render() } catch(e) { alert('Falha ao carregar serviços: '+e.message) }
   }
   nav.appendChild(btn)
   // Ao trocar de aba pelos botões originais, o main.js redesenha a tela;
