@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'core.dart';
 import 'branded_store.dart';
 import 'taxonomy.dart';
+import 'service_directory.dart';
+import 'services_page.dart';
 
 class CategoryHubPage extends StatefulWidget {
   final String category;
@@ -13,12 +15,11 @@ class CategoryHubPage extends StatefulWidget {
 }
 
 class _CategoryHubPageState extends State<CategoryHubPage>{
-  late Future<_HubData> future;
+  late Future<_HubData> future = _load();
   String? selectedSubId;
   final search=TextEditingController();
   bool onlyOpen=false;
 
-  @override void initState(){super.initState();future=_load();}
   @override void dispose(){search.dispose();super.dispose();}
 
   Future<_HubData> _load() async {
@@ -47,7 +48,6 @@ class _CategoryHubPageState extends State<CategoryHubPage>{
     if(c=='hospedagem'||c=='hospedagens')return has(['pousada','hotel','hostel','hosped','camping','chalé','chale']);
     if(c=='experiências')return has(['trilha','guia','passeio','experiência','experiencia','turismo','aventura','massagem','yoga']);
     if(c=='eventos')return has(['evento','festival','música','musica','show','cultura']);
-    if(c=='serviços'||c=='servicos')return has(['serviço','servico','turismo','transporte','massagem','manutenção','manutencao']);
     return false;
   }
 
@@ -71,6 +71,7 @@ class _CategoryHubPageState extends State<CategoryHubPage>{
   Future<void> _open(Store store)async{if(!store.isOpen)return;await Navigator.push(context,MaterialPageRoute(builder:(_)=>BrandedStorePage(store:store,customerName:widget.customerName,phone:widget.phone,repo:widget.repo)));}
 
   @override Widget build(BuildContext context){
+    if (isServicesCategory(widget.category)) return const ServicesPage();
     return Scaffold(backgroundColor:Colors.white,body:SafeArea(child:FutureBuilder<_HubData>(future:future,builder:(_,snap){
       final data=snap.data;
       final items=data==null?< _StoreMatch>[]:_filtered(data);
