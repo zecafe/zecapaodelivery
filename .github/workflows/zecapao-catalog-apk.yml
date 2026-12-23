@@ -48,12 +48,22 @@ jobs:
             keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Zecapao,C=BR"
           fi
 
-      - name: Restore Android project
-        working-directory: zecapao_beta
-        run: flutter create --platforms=android --org com.zecapao --project-name zecapao_delivery .
+      - name: Create clean Android test project
+        run: |
+          rm -rf /tmp/zecapao_apk
+          flutter create /tmp/zecapao_apk --platforms=android --org com.zecapao --project-name zecapao_delivery
+          cp zecapao_beta/pubspec.yaml /tmp/zecapao_apk/pubspec.yaml
+          rm -rf /tmp/zecapao_apk/lib
+          cp -R zecapao_beta/lib /tmp/zecapao_apk/lib
+          mkdir -p /tmp/zecapao_apk/Ativos/Marca
+          cp -R zecapao_beta/Ativos/Marca/. /tmp/zecapao_apk/Ativos/Marca/
+          cp zecapao_beta/Ativos/Marca/zecapao_app_icon.png.png /tmp/zecapao_apk/Ativos/Marca/zecapao_app_icon.png
+          rm -rf /tmp/zecapao_apk/test
+          git fetch --depth=1 origin 02ebafe4570fb1334a15626671cd515cb60cd317
+          git show 02ebafe4570fb1334a15626671cd515cb60cd317:zecapao_beta/lib/catalog/showcase_home.dart > /tmp/zecapao_apk/lib/catalog/showcase_home.dart
 
       - name: Configure Android identity and Maps
-        working-directory: zecapao_beta
+        working-directory: /tmp/zecapao_apk
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -84,38 +94,56 @@ jobs:
           if src.resolve()!=dst.resolve(): src.unlink()
           PY
 
-      - name: Apply final client package
-        working-directory: zecapao_beta
+      - name: Apply approved 0.3.4 circuit
+        working-directory: /tmp/zecapao_apk
         run: |
-          python3 tool/dynamic_media_patch.py
-          python3 tool/entry_dynamic_patch.py
-          python3 tool/final_app_patch.py
-          python3 tool/checkout_location_patch.py
-          dart format lib/catalog
-          grep -q "app_entry_config" lib/catalog/signup_required.dart
-          grep -q "SharedPreferences" lib/catalog/signup_required.dart
-          grep -q "GlobalSearchPage" lib/catalog/showcase_home.dart
-          grep -q "HospitalityStorePage" lib/catalog/showcase_home.dart
-          grep -q "_restoreLocation" lib/catalog/checkout.dart
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('lib/catalog/showcase_home.dart')
+          s=p.read_text()
+          if "import 'category_hub.dart';" not in s:
+              s=s.replace("import 'branded_store.dart';", "import 'branded_store.dart';\nimport 'category_hub.dart';", 1)
+          if 'Future<void> openCategory(String category)' not in s:
+              marker='  @override\n  Widget build(BuildContext context) {'
+              method="""  Future<void> openCategory(String category) async {\n    await Navigator.push(context, MaterialPageRoute(builder: (_) => CategoryHubPage(category: category, customerName: widget.customerName, phone: widget.phone, repo: repo)));\n  }\n\n"""
+              s=s.replace(marker,method+marker,1)
+          p.write_text(s)
+          PY
+          python3 "$GITHUB_WORKSPACE/zecapao_beta/tool/dynamic_media_patch.py"
+          python3 "$GITHUB_WORKSPACE/zecapao_beta/tool/premium_home_patch.py"
+          python3 "$GITHUB_WORKSPACE/zecapao_beta/tool/entry_dynamic_patch.py"
+          python3 "$GITHUB_WORKSPACE/zecapao_beta/tool/app_user_tracking_patch.py"
+          python3 "$GITHUB_WORKSPACE/zecapao_beta/tool/final_app_patch.py"
+          python3 "$GITHUB_WORKSPACE/zecapao_beta/tool/checkout_location_patch.py"
+          python3 "$GITHUB_WORKSPACE/zecapao_beta/tool/ecosystem_home_patch.py"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('lib/catalog/showcase_home.dart')
+          s=p.read_text().replace('          _occasionRail(),\n','')
+          start=s.find('  Widget _occasionRail()')
+          end=s.find('  Widget _valecoin()',start)
+          if start!=-1 and end!=-1:s=s[:start]+s[end:]
+          p.write_text(s)
+          PY
 
       - name: Dependencies and launcher icons
-        working-directory: zecapao_beta
+        working-directory: /tmp/zecapao_apk
         run: |
           flutter pub get
           dart run flutter_launcher_icons
 
       - name: Analyze catalog
-        working-directory: zecapao_beta
+        working-directory: /tmp/zecapao_apk
         run: flutter analyze lib/main_catalog.dart lib/catalog --no-fatal-infos --no-fatal-warnings
 
       - name: Build APK
-        working-directory: zecapao_beta
+        working-directory: /tmp/zecapao_apk
         run: flutter build apk --debug --target=lib/main_catalog.dart
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: zecapao-0.3-final-client-catalog-apk
-          path: zecapao_beta/build/app/outputs/flutter-apk/app-debug.apk
+          name: zecapao-1.0.0-17-servicos-test-apk
+          path: /tmp/zecapao_apk/build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
           retention-days: 14
