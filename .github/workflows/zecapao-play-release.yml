@@ -124,13 +124,13 @@ jobs:
           dart run flutter_launcher_icons
           dart format lib/catalog
           flutter analyze lib/main_catalog.dart lib/catalog --no-fatal-infos --no-fatal-warnings
-          flutter build appbundle --release --target=lib/main_catalog.dart --build-name=1.0.0 --build-number=16
+          flutter build appbundle --release --target=lib/main_catalog.dart --build-name=1.0.0 --build-number=17
           jarsigner -verify -verbose -certs build/app/outputs/bundle/release/app-release.aab >/dev/null
 
       - name: Upload Play Store AAB
         uses: actions/upload-artifact@v4
         with:
-          name: zecapao-play-1.0.0-16-aab
+          name: zecapao-play-1.0.0-17-aab
           path: /tmp/zecapao_release/build/app/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 30
