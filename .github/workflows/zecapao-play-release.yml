@@ -2,6 +2,10 @@ name: Zecapao Google Play AAB
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/zecapao-play-release.yml'
 
 jobs:
   build-aab:
